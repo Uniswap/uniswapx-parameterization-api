@@ -3589,27 +3589,10 @@
     ethers "^5.7.0"
     tiny-invariant "^1.1.0"
 
-"@uniswap/sdk-core@^7.18.0":
-  version "7.18.0"
-  resolved "https://registry.yarnpkg.com/@uniswap/sdk-core/-/sdk-core-7.18.0.tgz#a93f6d67dd8c31415eabf748349c2134cfdfadb1"
-  integrity sha512-Fy/U/yEweEYbGZi1cOpFBRTE0rwrueBesG8MPRlfhVXwutLn5OXZe5TjFSdIrjp7vqrNqgdmKIHIwg9k6MMSLQ==
-  dependencies:
-    "@ethersproject/address" "^5.0.2"
-    "@ethersproject/bignumber" "^5.5.0"
-    "@ethersproject/bytes" "^5.7.0"
-    "@ethersproject/keccak256" "5.7.0"
-    "@ethersproject/strings" "5.7.0"
-    big.js "^5.2.2"
-    decimal.js-light "^2.5.0"
-    jsbi "^3.1.4"
-    tiny-invariant "^1.1.0"
-    toformat "^2.0.0"
-    tslib "^2.3.0"
-
-"@uniswap/sdk-core@^7.19.1":
-  version "7.19.1"
-  resolved "https://registry.yarnpkg.com/@uniswap/sdk-core/-/sdk-core-7.19.1.tgz#2a91e1eb777efa5af159802ed14cf4c60bbbf8fc"
-  integrity sha512-3M8T1JXjy3Ypz/yKC9w75PH5EwpVgFIU5E7V8dI7+CBaZ2wr2RZeVlBrhJljdyGWYLjHT7owtA+SrOcwnhN2fA==
+"@uniswap/sdk-core@^7.19.1", "@uniswap/sdk-core@^7.22.0":
+  version "7.22.0"
+  resolved "https://registry.yarnpkg.com/@uniswap/sdk-core/-/sdk-core-7.22.0.tgz#176dbee0577054eb880e5a01c2f5b7dfb2387b3b"
+  integrity sha512-akoMZ9XAdYYxIbhHpe7DbB+VTuUAtPgJc6KnzUtwOUaO5cgLoVIrgUBGmNEyRX/Tx78EBEiuerLuN7ZL96tUjw==
   dependencies:
     "@ethersproject/address" "^5.0.2"
     "@ethersproject/bignumber" "^5.5.0"
