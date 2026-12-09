@@ -31,6 +31,10 @@ export enum Metric {
   QUOTE_POST_ERROR = 'QUOTE_POST_ERROR',
   QUOTE_POST_ATTEMPT = 'QUOTE_POST_ATTEMPT',
 
+  // Dutch V3 hard quotes refused before the RFQ round because the order turns on gas adjustment.
+  // Also counted in QUOTE_400; split out so these orders can be told apart from other bad input.
+  HARD_QUOTE_GAS_ADJUSTMENT_REJECTED = 'HARD_QUOTE_GAS_ADJUSTMENT_REJECTED',
+
   // Bookkeeping for the PostedOrders table (hard-quote path). One of the pair fires per
   // confirmed RFQ-won post, so RECORDED + RECORD_FAILED should track QUOTE_200 for exclusive
   // orders; a rising FAILED share means the breaker's first-hand data is going missing.

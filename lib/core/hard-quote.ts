@@ -26,6 +26,7 @@ import { FillerAddressRepository } from '../repositories/filler-address-reposito
 import { PostedOrderRepository } from '../repositories/posted-order-repository';
 import { ChainId } from '../util/chains';
 import {
+  GasAdjustmentNotSupportedError,
   MalformedOrderError,
   NoQuotesAvailable,
   OrderDeadlineExpired,
@@ -109,6 +110,7 @@ export class HardQuoteBL {
       const provider = chainIdRpcMap.get(requestBody.tokenInChainId);
 
       const { orderType, request } = decodeOrder(ctx, requestBody);
+      assertGasAdjustmentDisabled(ctx, request.order);
       // Built per request (see kmsCosignerFactory for why the KMS client is not reused).
       const cosigner = cosignerFactory();
       const cosignerAddress = await cosigner.getAddress();
@@ -288,6 +290,28 @@ function decodeOrder(
       ctx.logger.info('Invalid order', { reason: refusal.message });
     }
     throw refusal;
+  }
+}
+
+/**
+ * Refuses a Dutch V3 order that turns on gas adjustment, before any quoter sees it or the cosigner
+ * signs it. Quoters are asked to price only the order's start amounts, and the reactor applies the
+ * adjustment on top of the cosigned amounts at fill time, so an order with adjustment enabled can
+ * resolve to amounts nobody quoted. Other order types have no such fields and pass unchanged.
+ */
+function assertGasAdjustmentDisabled(ctx: Context, order: UnsignedV2DutchOrder | UnsignedV3DutchOrder): void {
+  if (!(order instanceof UnsignedV3DutchOrder)) {
+    return;
+  }
+  const { startingBaseFee, input, outputs } = order.info;
+  const enabled =
+    !startingBaseFee.isZero() ||
+    !input.adjustmentPerGweiBaseFee.isZero() ||
+    outputs.some((output) => !output.adjustmentPerGweiBaseFee.isZero());
+  if (enabled) {
+    ctx.logger.info('Invalid order', { reason: GasAdjustmentNotSupportedError.MESSAGE });
+    void ctx.metrics.count(Metric.HARD_QUOTE_GAS_ADJUSTMENT_REJECTED);
+    throw new GasAdjustmentNotSupportedError();
   }
 }
 

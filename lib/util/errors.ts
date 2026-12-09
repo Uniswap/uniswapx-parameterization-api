@@ -193,3 +193,31 @@ export class MalformedOrderError extends CustomError {
     };
   }
 }
+
+/**
+ * A Dutch V3 order that turns on gas adjustment: a non-zero `startingBaseFee`, or a non-zero
+ * `adjustmentPerGweiBaseFee` on its input or any output. The RFQ round prices only the order's
+ * start amounts, so a hard quote never cosigns an order whose amounts move with the base fee. A
+ * client error, answered with a 400.
+ */
+export class GasAdjustmentNotSupportedError extends CustomError {
+  public static readonly MESSAGE =
+    'Gas adjustment is not supported. A Dutch V3 order must set startingBaseFee and every adjustmentPerGweiBaseFee to 0.';
+
+  constructor() {
+    super(GasAdjustmentNotSupportedError.MESSAGE);
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, GasAdjustmentNotSupportedError.prototype);
+  }
+
+  toJSON(id?: string): APIGatewayProxyResult {
+    return {
+      statusCode: 400,
+      body: JSON.stringify({
+        errorCode: ErrorCode.ValidationError,
+        detail: this.message,
+        id,
+      }),
+    };
+  }
+}
