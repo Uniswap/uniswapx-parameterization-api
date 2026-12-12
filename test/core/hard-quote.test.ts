@@ -1,5 +1,6 @@
+import { UnsignedV2DutchOrder, UnsignedV3DutchOrder, V3DutchOrderBuilder } from '@uniswap/uniswapx-sdk';
 import { default as Logger } from 'bunyan';
-import { Wallet } from 'ethers';
+import { BigNumber, ethers, Wallet } from 'ethers';
 
 import { HardQuoteBL } from '../../lib/core';
 import { Metric } from '../../lib/entities';
@@ -7,9 +8,16 @@ import { ErrorResponse } from '../../lib/handlers/base';
 import { HardQuoteRequestBody } from '../../lib/handlers/hard-quote';
 import { OrderServiceProvider, PostOrderArgs, UniswapXServiceResponse } from '../../lib/providers/order';
 import { MockQuoter } from '../../lib/quoters';
-import { ErrorCode, MalformedOrderError, NoQuotesAvailable } from '../../lib/util/errors';
+import { ChainId } from '../../lib/util/chains';
+import {
+  ErrorCode,
+  GasAdjustmentNotSupportedError,
+  MalformedOrderError,
+  NoQuotesAvailable,
+  ZeroInputAmountError,
+} from '../../lib/util/errors';
 import { fakeContext, FakeCosigner, hardQuoteContainer } from '../fakes';
-import { getOrder } from '../fixtures/hard-quote';
+import { GET_ORDER_RAW_AMOUNT, getOrder, TOKEN_IN, TOKEN_OUT } from '../fixtures/hard-quote';
 
 const logger = Logger.createLogger({ name: 'test' });
 logger.level(Logger.FATAL);
@@ -31,17 +39,68 @@ describe('HardQuoteBL', () => {
   const cosignerWallet = Wallet.createRandom();
   const cosigner = new FakeCosigner(cosignerWallet);
 
-  const requestBody = async (): Promise<HardQuoteRequestBody> => {
-    const order = getOrder({ cosigner: cosignerWallet.address });
+  const signedBody = async (order: UnsignedV2DutchOrder | UnsignedV3DutchOrder): Promise<HardQuoteRequestBody> => {
     const { types, domain, values } = order.permitData();
     return {
       requestId: 'a83f397c-8ef4-4801-a9b7-6e79155049f6',
-      tokenInChainId: 1,
-      tokenOutChainId: 1,
+      tokenInChainId: order.chainId,
+      tokenOutChainId: order.chainId,
       encodedInnerOrder: order.serialize(),
       innerSig: await swapperWallet._signTypedData(domain, types, values),
     };
   };
+
+  const requestBody = (): Promise<HardQuoteRequestBody> => signedBody(getOrder({ cosigner: cosignerWallet.address }));
+
+  // A Dutch V3 order on Arbitrum with no decay, no gas adjustment and one output unless a field says otherwise
+  const v3Order = (
+    fields: {
+      startingBaseFee?: number;
+      inputStartAmount?: number;
+      inputCurve?: { relativeBlocks: number[]; relativeAmounts: bigint[] };
+      inputAdjustmentPerGwei?: number;
+      outputAdjustmentPerGwei?: number;
+      secondOutputAdjustmentPerGwei?: number;
+    } = {}
+  ): UnsignedV3DutchOrder => {
+    const flatCurve = { relativeBlocks: [], relativeAmounts: [] };
+    const output = (adjustmentPerGwei = 0) => ({
+      token: TOKEN_OUT,
+      startAmount: GET_ORDER_RAW_AMOUNT,
+      curve: flatCurve,
+      recipient: ethers.constants.AddressZero,
+      minAmount: GET_ORDER_RAW_AMOUNT,
+      adjustmentPerGweiBaseFee: BigNumber.from(adjustmentPerGwei),
+    });
+    const builder = new V3DutchOrderBuilder(ChainId.ARBITRUM_ONE)
+      .cosigner(cosignerWallet.address)
+      .deadline(Math.floor(new Date().getTime() / 1000) + 300)
+      .swapper(swapperWallet.address)
+      .nonce(BigNumber.from(100))
+      .startingBaseFee(BigNumber.from(fields.startingBaseFee ?? 0))
+      .input({
+        token: TOKEN_IN,
+        startAmount:
+          fields.inputStartAmount === undefined ? GET_ORDER_RAW_AMOUNT : BigNumber.from(fields.inputStartAmount),
+        curve: fields.inputCurve ?? flatCurve,
+        maxAmount: GET_ORDER_RAW_AMOUNT,
+        adjustmentPerGweiBaseFee: BigNumber.from(fields.inputAdjustmentPerGwei ?? 0),
+      })
+      .output(output(fields.outputAdjustmentPerGwei));
+    if (fields.secondOutputAdjustmentPerGwei !== undefined) {
+      builder.output(output(fields.secondOutputAdjustmentPerGwei));
+    }
+    return builder.buildPartial();
+  };
+
+  // The block provider a Dutch V3 order needs to be cosigned
+  const arbitrumRpcMap = (): Map<ChainId, ethers.providers.StaticJsonRpcProvider> =>
+    new Map([
+      [
+        ChainId.ARBITRUM_ONE,
+        { getBlockNumber: async () => 1_000_000 } as unknown as ethers.providers.StaticJsonRpcProvider,
+      ],
+    ]);
 
   // A 2:1 quote beats the swapper's price, so the order gets cosigned with an exclusive filler.
   const flow = (orderServiceProvider: OrderServiceProvider, quoters = [new MockQuoter(logger, 2, 1)]): HardQuoteBL =>
@@ -122,5 +181,101 @@ describe('HardQuoteBL', () => {
     expect(cosigner.signedDigests).toHaveLength(signedBefore);
     expect(orderService.posted).toHaveLength(0);
     expect(metrics.emitted(Metric.QUOTE_E2E_LATENCY)).toBe(1);
+  });
+
+  type Refusal = typeof GasAdjustmentNotSupportedError | typeof ZeroInputAmountError;
+
+  // Sends an order the flow must refuse and checks that no cosigner was read, no quoter asked and nothing posted
+  const expectRefusedBeforeCosigner = async (
+    order: UnsignedV2DutchOrder | UnsignedV3DutchOrder,
+    refusal: Refusal
+  ): Promise<void> => {
+    const { ctx, logger: requestLogger, metrics } = fakeContext();
+    const orderService = new ScriptedOrderService({ statusCode: 201, data: { hash: '0xhash' } });
+    const quoter = new MockQuoter(logger, 2, 1);
+    const quote = jest.spyOn(quoter, 'quote');
+    const cosignerFactory = jest.fn(cosigner.factory());
+    const hardQuote = hardQuoteContainer({
+      quoters: [quoter],
+      orderServiceProvider: orderService,
+      cosignerFactory,
+      chainIdRpcMap: arbitrumRpcMap(),
+    }).hardQuote;
+
+    await expect(hardQuote.getHardQuote(ctx, await signedBody(order))).rejects.toBeInstanceOf(refusal);
+    expect(cosignerFactory).not.toHaveBeenCalled();
+    expect(quote).not.toHaveBeenCalled();
+    expect(orderService.posted).toHaveLength(0);
+    expect(requestLogger.atLevel('info')).toContainEqual(
+      expect.objectContaining({ msg: 'Invalid order', fields: { reason: refusal.MESSAGE } })
+    );
+    expect(metrics.emitted(Metric.QUOTE_E2E_LATENCY)).toBe(1);
+  };
+
+  const zeroInput = { token: TOKEN_IN, startAmount: BigNumber.from(0), endAmount: BigNumber.from(0) };
+  // An input that starts at zero and rises, which makes the order exact output
+  const risingZeroInput = { token: TOKEN_IN, startAmount: BigNumber.from(0), endAmount: GET_ORDER_RAW_AMOUNT };
+  const risingCurve = { relativeBlocks: [4], relativeAmounts: [BigInt(-4)] };
+
+  it.each([
+    [
+      'a Dutch V3 order with a starting base fee',
+      () => v3Order({ startingBaseFee: 1 }),
+      GasAdjustmentNotSupportedError,
+    ],
+    [
+      'a Dutch V3 order whose input adjusts with the base fee',
+      () => v3Order({ inputAdjustmentPerGwei: 1 }),
+      GasAdjustmentNotSupportedError,
+    ],
+    [
+      'a Dutch V3 order with an output that adjusts with the base fee',
+      () => v3Order({ outputAdjustmentPerGwei: 1 }),
+      GasAdjustmentNotSupportedError,
+    ],
+    [
+      'a Dutch V3 order whose second output alone adjusts with the base fee',
+      () => v3Order({ secondOutputAdjustmentPerGwei: 1 }),
+      GasAdjustmentNotSupportedError,
+    ],
+    [
+      'a Dutch V3 order with a gas adjustment and a zero input as a gas adjustment',
+      () => v3Order({ startingBaseFee: 1, inputStartAmount: 0 }),
+      GasAdjustmentNotSupportedError,
+    ],
+    ['a Dutch V3 order whose input starts at zero', () => v3Order({ inputStartAmount: 0 }), ZeroInputAmountError],
+    [
+      'an exact output Dutch V3 order whose input starts at zero',
+      () => v3Order({ inputStartAmount: 0, inputCurve: risingCurve }),
+      ZeroInputAmountError,
+    ],
+    [
+      'a Dutch V2 order whose input starts at zero',
+      () => getOrder({ cosigner: cosignerWallet.address, input: zeroInput }),
+      ZeroInputAmountError,
+    ],
+    [
+      'an exact output Dutch V2 order whose input starts at zero',
+      () => getOrder({ cosigner: cosignerWallet.address, input: risingZeroInput }),
+      ZeroInputAmountError,
+    ],
+  ])('refuses %s before reading the cosigner, quoting or posting', async (_name, order, refusal) => {
+    await expectRefusedBeforeCosigner(order(), refusal);
+  });
+
+  it('still cosigns and posts a Dutch V3 order with no gas adjustment and a non-zero input', async () => {
+    const { ctx } = fakeContext();
+    const orderService = new ScriptedOrderService({ statusCode: 201, data: { hash: '0xhash' } });
+    const hardQuote = hardQuoteContainer({
+      quoters: [new MockQuoter(logger, 1, 1)],
+      orderServiceProvider: orderService,
+      cosignerFactory: cosigner.factory(),
+      chainIdRpcMap: arbitrumRpcMap(),
+    }).hardQuote;
+
+    const outcome = await hardQuote.getHardQuote(ctx, await signedBody(v3Order()));
+
+    expect(outcome.kind).toEqual('posted');
+    expect(orderService.posted).toHaveLength(1);
   });
 });

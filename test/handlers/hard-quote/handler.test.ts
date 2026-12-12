@@ -248,6 +248,23 @@ describe('Quote handler', () => {
     });
   });
 
+  it('answers 400 VALIDATION_ERROR for an order whose input starts at zero', async () => {
+    const zeroInput = { token: TOKEN_IN, startAmount: BigNumber.from(0), endAmount: BigNumber.from(0) };
+    const request = await getRequest(getOrder({ cosigner: cosignerWallet.address, input: zeroInput }));
+
+    const response: APIGatewayProxyResult = await getQuoteHandler([new MockQuoter(logger, 1, 1)]).handler(
+      getEvent(request),
+      {} as unknown as Context
+    );
+
+    expect(response.statusCode).toEqual(400);
+    expect(JSON.parse(response.body)).toEqual({
+      errorCode: 'VALIDATION_ERROR',
+      detail: 'Order input amount is zero. The input startAmount must be greater than 0.',
+      id: 'test',
+    });
+  });
+
   // Pins the requestId contract: HardQuoteRequest's constructor sets
   // `requestId: _data.quoteId ?? uuidv4()`, so the response echoes the indicative quoteId and
   // the client-supplied requestId is discarded. This is deliberate -- `hardrequests` has no

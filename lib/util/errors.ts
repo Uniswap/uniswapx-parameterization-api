@@ -96,6 +96,57 @@ export class UnknownOrderCosignerError extends CustomError {
 }
 
 /**
+ * The Dutch V3 order sets a gas adjustment, which RFQ quotes are not priced for. A client error,
+ * answered with a 400. Same message as the backend uniswapx service.
+ */
+export class GasAdjustmentNotSupportedError extends CustomError {
+  public static readonly MESSAGE =
+    'Gas adjustment is not supported. A Dutch V3 order must set startingBaseFee and every adjustmentPerGweiBaseFee to 0.';
+
+  constructor() {
+    super(GasAdjustmentNotSupportedError.MESSAGE);
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, GasAdjustmentNotSupportedError.prototype);
+  }
+
+  toJSON(id?: string): APIGatewayProxyResult {
+    return {
+      statusCode: 400,
+      body: JSON.stringify({
+        errorCode: ErrorCode.ValidationError,
+        detail: this.message,
+        id,
+      }),
+    };
+  }
+}
+
+/**
+ * The order's input starts at zero, so it offers nothing when its auction opens. A client error,
+ * answered with a 400. Same message as the backend uniswapx service.
+ */
+export class ZeroInputAmountError extends CustomError {
+  public static readonly MESSAGE = 'Order input amount is zero. The input startAmount must be greater than 0.';
+
+  constructor() {
+    super(ZeroInputAmountError.MESSAGE);
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, ZeroInputAmountError.prototype);
+  }
+
+  toJSON(id?: string): APIGatewayProxyResult {
+    return {
+      statusCode: 400,
+      body: JSON.stringify({
+        errorCode: ErrorCode.ValidationError,
+        detail: this.message,
+        id,
+      }),
+    };
+  }
+}
+
+/**
  * The encoded order is not a Dutch V2 or Dutch V3 order, the only types a hard quote cosigns: its
  * reactor maps to another order type, or to none the SDK knows. A client error, answered with a
  * 400. Same message and body as the backend uniswapx service.

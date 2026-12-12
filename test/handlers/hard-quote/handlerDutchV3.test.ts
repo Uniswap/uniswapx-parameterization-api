@@ -177,4 +177,29 @@ describe('Quote handler', () => {
     // V3 uses a tighter exclusivity override than V2's 100 bps.
     expect(cosignedOrder.info.cosignerData.exclusivityOverrideBps).toEqual(BigNumber.from(25));
   });
+
+  it('answers 400 VALIDATION_ERROR for an order with a gas adjustment', async () => {
+    const { info } = getPartialOrder({ cosigner: cosignerWallet.address });
+    const gasAdjustedOrder = new UnsignedV3DutchOrder(
+      {
+        ...info,
+        startingBaseFee: BigNumber.from('1000000000000'),
+        input: { ...info.input, adjustmentPerGweiBaseFee: BigNumber.from('20000000') },
+      },
+      CHAIN_ID
+    );
+
+    const response: APIGatewayProxyResult = await getQuoteHandler([new MockQuoter(logger, 1, 1)]).handler(
+      getEvent(await getRequest(gasAdjustedOrder)),
+      {} as unknown as Context
+    );
+
+    expect(response.statusCode).toEqual(400);
+    expect(JSON.parse(response.body)).toEqual({
+      errorCode: 'VALIDATION_ERROR',
+      detail:
+        'Gas adjustment is not supported. A Dutch V3 order must set startingBaseFee and every adjustmentPerGweiBaseFee to 0.',
+      id: 'test',
+    });
+  });
 });

@@ -7,6 +7,7 @@ import {
   UniswapXOrderParser,
   UnsignedV2DutchOrder,
   UnsignedV3DutchOrder,
+  UnsignedV3DutchOrderInfo,
   V3CosignerData,
 } from '@uniswap/uniswapx-sdk';
 import { BigNumber, ethers } from 'ethers';
@@ -26,6 +27,8 @@ import { FillerAddressRepository } from '../repositories/filler-address-reposito
 import { PostedOrderRepository } from '../repositories/posted-order-repository';
 import { ChainId } from '../util/chains';
 import {
+  CustomError,
+  GasAdjustmentNotSupportedError,
   MalformedOrderError,
   NoQuotesAvailable,
   OrderDeadlineExpired,
@@ -33,6 +36,7 @@ import {
   UndecodableOrderError,
   UnknownOrderCosignerError,
   UnsupportedOrderTypeError,
+  ZeroInputAmountError,
 } from '../util/errors';
 import { timestampInMstoSeconds } from '../util/time';
 import { Cosigner, CosignerFactory } from './cosigner';
@@ -109,6 +113,7 @@ export class HardQuoteBL {
       const provider = chainIdRpcMap.get(requestBody.tokenInChainId);
 
       const { orderType, request } = decodeOrder(ctx, requestBody);
+      assertQuotableOrder(ctx, request.order);
       // Built per request (see kmsCosignerFactory for why the KMS client is not reused).
       const cosigner = cosignerFactory();
       const cosignerAddress = await cosigner.getAddress();
@@ -315,6 +320,34 @@ function asOrderDecodeError(e: unknown): unknown {
     return new UndecodableOrderError({ cause: e });
   }
   return e;
+}
+
+// Refuses a gas adjusted or zero input order before the cosigner or any quoter is reached
+function assertQuotableOrder(ctx: Context, order: UnsignedV2DutchOrder | UnsignedV3DutchOrder): void {
+  const refusal = unquotableOrderRefusal(order);
+  if (refusal) {
+    ctx.logger.info('Invalid order', { reason: refusal.message });
+    throw refusal;
+  }
+}
+
+function unquotableOrderRefusal(order: UnsignedV2DutchOrder | UnsignedV3DutchOrder): CustomError | undefined {
+  if (order instanceof UnsignedV3DutchOrder && hasGasAdjustment(order.info)) {
+    return new GasAdjustmentNotSupportedError();
+  }
+  if (order.info.input.startAmount.isZero()) {
+    return new ZeroInputAmountError();
+  }
+  return undefined;
+}
+
+// True when any gas adjustment field of a Dutch V3 order is set
+function hasGasAdjustment({ startingBaseFee, input, outputs }: UnsignedV3DutchOrderInfo): boolean {
+  return (
+    !startingBaseFee.isZero() ||
+    !input.adjustmentPerGweiBaseFee.isZero() ||
+    outputs.some(({ adjustmentPerGweiBaseFee }) => !adjustmentPerGweiBaseFee.isZero())
+  );
 }
 
 export async function getCosignerData(
