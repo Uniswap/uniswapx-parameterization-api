@@ -36,7 +36,8 @@ const SEPOLIA_RPC = `${RPC_PREFIX_URL.replace(/\/$/, '')}/${SEPOLIA}`;
 const PARAM_API = `${UNISWAP_API}hard-quote`;
 
 const REQUEST_ID = uuidv4();
-const now = Math.floor(Date.now() / 1000);
+// A deadline five minutes after the call, inside the ten minutes a hard quote accepts
+const deadlineFromNow = (): number => Math.floor(Date.now() / 1000) + 300;
 const faucetWallet = new ethers.Wallet(INTEG_TEST_PK);
 const FAUCET_ADDRESS = faucetWallet.address;
 const TOKEN_IN = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238'; // USDC on Sepolia
@@ -182,7 +183,7 @@ describe('Hard Quote endpoint integration test', function () {
         .output({ token: TOKEN_OUT, startAmount: AMOUNT, endAmount: AMOUNT, recipient: FAUCET_ADDRESS })
         .nonce(BigNumber.from(100))
         .cosigner(ethers.constants.AddressZero)
-        .deadline(now + 1000)
+        .deadline(deadlineFromNow())
         .swapper(FAUCET_ADDRESS)
         .buildPartial();
 
@@ -217,7 +218,7 @@ describe('Hard Quote endpoint integration test', function () {
         .output({ token: TOKEN_OUT, startAmount: AMOUNT, endAmount: AMOUNT, recipient: FAUCET_ADDRESS })
         .nonce(BigNumber.from(100))
         .cosigner(ethers.constants.AddressZero)
-        .deadline(now + 1000)
+        .deadline(deadlineFromNow())
         .swapper(FAUCET_ADDRESS)
         .buildPartial();
       const { domain, types, values } = v2Order.permitData();
@@ -241,7 +242,7 @@ describe('Hard Quote endpoint integration test', function () {
         .output({ token: TOKEN_OUT, startAmount: AMOUNT, endAmount: AMOUNT, recipient: FAUCET_ADDRESS })
         .nonce(BigNumber.from(100))
         .cosigner(ethers.constants.AddressZero)
-        .deadline(now + 1000)
+        .deadline(deadlineFromNow())
         .swapper(FAUCET_ADDRESS)
         .buildPartial();
       const { domain, types, values } = v2Order.permitData();
@@ -268,7 +269,7 @@ describe('Hard Quote endpoint integration test', function () {
         .output({ token: TOKEN_OUT, startAmount: AMOUNT, endAmount: AMOUNT, recipient: FAUCET_ADDRESS })
         .nonce(BigNumber.from(100))
         .cosigner(COSIGNER_ADDR)
-        .deadline(now + 1000)
+        .deadline(deadlineFromNow())
         .swapper(FAUCET_ADDRESS);
 
       const v2Order = prebuildOrder.buildPartial();
@@ -297,7 +298,7 @@ describe('Hard Quote endpoint integration test', function () {
         .output({ token: TOKEN_OUT, startAmount: AMOUNT, endAmount: AMOUNT, recipient: dynamicWallet.address })
         .nonce(BigNumber.from(100))
         .cosigner(COSIGNER_ADDR)
-        .deadline(now + 1000)
+        .deadline(deadlineFromNow())
         .swapper(dynamicWallet.address);
 
       const v2Order = prebuildOrder.buildPartial();

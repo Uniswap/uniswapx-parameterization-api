@@ -107,11 +107,32 @@ describe('Hard quote handler - order deadline validation', () => {
   it('still succeeds when the deadline comfortably exceeds the decay window', async () => {
     const quoters = [new MockQuoter(logger, 1, 1)];
     const request = await getRequest(
-      getOrder({ cosigner: cosignerWallet.address, deadline: Math.floor(Date.now() / 1000) + 1000 })
+      getOrder({ cosigner: cosignerWallet.address, deadline: Math.floor(Date.now() / 1000) + 300 })
     );
 
     const response: APIGatewayProxyResult = await getHandler(quoters).handler(getEvent(request), {} as Context);
 
     expect(response.statusCode).toEqual(200);
   });
+
+  it.each([{}, { forceOpenOrder: true }])(
+    'answers 400 VALIDATION_ERROR when the deadline is more than ten minutes ahead, sent with %o',
+    async (bodyFields) => {
+      const elevenMinutesAhead = Math.floor(Date.now() / 1000) + 660;
+      const request = await getRequest(getOrder({ cosigner: cosignerWallet.address, deadline: elevenMinutesAhead }));
+
+      const response: APIGatewayProxyResult = await getHandler([new MockQuoter(logger, 1, 1)]).handler(
+        getEvent({ ...request, ...bodyFields }),
+        {} as Context
+      );
+
+      expect(response.statusCode).toEqual(400);
+      expect(JSON.parse(response.body)).toEqual({
+        errorCode: 'VALIDATION_ERROR',
+        detail:
+          'Order deadline is too far in the future. A hard quote accepts a deadline at most 600 seconds from now.',
+        id: 'test',
+      });
+    }
+  );
 });

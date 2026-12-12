@@ -48,7 +48,7 @@ const getPartialOrder = (data: Partial<UnsignedV3DutchOrderInfo>): UnsignedV3Dut
   const now = Math.floor(new Date().getTime() / 1000);
   const validPartialOrder = new V3DutchOrderBuilder(CHAIN_ID)
     .cosigner(data.cosigner ?? ethers.constants.AddressZero)
-    .deadline(now + 1000)
+    .deadline(now + 300)
     .swapper(ethers.constants.AddressZero)
     .nonce(BigNumber.from(100))
     .startingBaseFee(BigNumber.from(0))

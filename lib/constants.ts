@@ -30,6 +30,9 @@ export const POSTED_ORDERS_INDEX = {
 // full 24h scoring window plus a day of slack for a stalled cron.
 export const POSTED_ORDER_TTL_SECS = 48 * 60 * 60;
 
+// The furthest ahead of now a hard quote order deadline may be, twice the 300 seconds the Trading API gives a Dutch order
+export const HARD_QUOTE_MAX_DEADLINE_SECS = 600;
+
 // Fade circuit breaker configuration, read by lib/cron/fade-rate-v2.ts and set on the cron Lambda
 // in bin/stacks/cron-stack.ts. Env-driven so how never-filled terminal orders are scored is a
 // config change, not a deploy of new code.

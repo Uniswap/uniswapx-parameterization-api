@@ -110,7 +110,7 @@ describe('/hard-quote analytics flush', () => {
     const order: UnsignedV2DutchOrder = getOrder({
       cosigner: cosignerWallet.address,
       swapper: swapperWallet.address,
-      deadline: FIXED_NOW_MS / 1000 + 1000,
+      deadline: FIXED_NOW_MS / 1000 + 300,
     });
     const { types, domain, values } = order.permitData();
     return {

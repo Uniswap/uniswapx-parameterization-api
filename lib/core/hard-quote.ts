@@ -12,7 +12,7 @@ import {
 } from '@uniswap/uniswapx-sdk';
 import { BigNumber, ethers } from 'ethers';
 
-import { getV3BlockBuffer, POST_ORDER_ERROR_REASON } from '../constants';
+import { getV3BlockBuffer, HARD_QUOTE_MAX_DEADLINE_SECS, POST_ORDER_ERROR_REASON } from '../constants';
 import { HardQuoteRequest, Metric, QuoteResponse } from '../entities';
 import { V2HardQuoteResponse } from '../entities/V2HardQuoteResponse';
 import { V3HardQuoteResponse } from '../entities/V3HardQuoteResponse';
@@ -32,6 +32,7 @@ import {
   MalformedOrderError,
   NoQuotesAvailable,
   OrderDeadlineExpired,
+  OrderDeadlineTooFarError,
   OrderPostError,
   UndecodableOrderError,
   UnknownOrderCosignerError,
@@ -113,7 +114,7 @@ export class HardQuoteBL {
       const provider = chainIdRpcMap.get(requestBody.tokenInChainId);
 
       const { orderType, request } = decodeOrder(ctx, requestBody);
-      assertQuotableOrder(ctx, request.order);
+      assertQuotableOrder(ctx, request.order, start);
       // Built per request (see kmsCosignerFactory for why the KMS client is not reused).
       const cosigner = cosignerFactory();
       const cosignerAddress = await cosigner.getAddress();
@@ -322,21 +323,31 @@ function asOrderDecodeError(e: unknown): unknown {
   return e;
 }
 
-// Refuses a gas adjusted or zero input order before the cosigner or any quoter is reached
-function assertQuotableOrder(ctx: Context, order: UnsignedV2DutchOrder | UnsignedV3DutchOrder): void {
-  const refusal = unquotableOrderRefusal(order);
+// Refuses a gas adjusted, zero input or far deadline order before the cosigner or any quoter is reached
+function assertQuotableOrder(
+  ctx: Context,
+  order: UnsignedV2DutchOrder | UnsignedV3DutchOrder,
+  requestStartMs: number
+): void {
+  const refusal = unquotableOrderRefusal(order, requestStartMs);
   if (refusal) {
     ctx.logger.info('Invalid order', { reason: refusal.message });
     throw refusal;
   }
 }
 
-function unquotableOrderRefusal(order: UnsignedV2DutchOrder | UnsignedV3DutchOrder): CustomError | undefined {
+function unquotableOrderRefusal(
+  order: UnsignedV2DutchOrder | UnsignedV3DutchOrder,
+  requestStartMs: number
+): CustomError | undefined {
   if (order instanceof UnsignedV3DutchOrder && hasGasAdjustment(order.info)) {
     return new GasAdjustmentNotSupportedError();
   }
   if (order.info.input.startAmount.isZero()) {
     return new ZeroInputAmountError();
+  }
+  if (order.info.deadline > Math.floor(requestStartMs / 1000) + HARD_QUOTE_MAX_DEADLINE_SECS) {
+    return new OrderDeadlineTooFarError();
   }
   return undefined;
 }

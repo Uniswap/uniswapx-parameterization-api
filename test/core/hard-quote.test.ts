@@ -2,6 +2,7 @@ import { UnsignedV2DutchOrder, UnsignedV3DutchOrder, V3DutchOrderBuilder } from 
 import { default as Logger } from 'bunyan';
 import { BigNumber, ethers, Wallet } from 'ethers';
 
+import { HARD_QUOTE_MAX_DEADLINE_SECS } from '../../lib/constants';
 import { HardQuoteBL } from '../../lib/core';
 import { Metric } from '../../lib/entities';
 import { ErrorResponse } from '../../lib/handlers/base';
@@ -14,6 +15,8 @@ import {
   GasAdjustmentNotSupportedError,
   MalformedOrderError,
   NoQuotesAvailable,
+  OrderDeadlineExpired,
+  OrderDeadlineTooFarError,
   ZeroInputAmountError,
 } from '../../lib/util/errors';
 import { fakeContext, FakeCosigner, hardQuoteContainer } from '../fakes';
@@ -55,6 +58,7 @@ describe('HardQuoteBL', () => {
   // A Dutch V3 order on Arbitrum with no decay, no gas adjustment and one output unless a field says otherwise
   const v3Order = (
     fields: {
+      deadline?: number;
       startingBaseFee?: number;
       inputStartAmount?: number;
       inputCurve?: { relativeBlocks: number[]; relativeAmounts: bigint[] };
@@ -74,7 +78,7 @@ describe('HardQuoteBL', () => {
     });
     const builder = new V3DutchOrderBuilder(ChainId.ARBITRUM_ONE)
       .cosigner(cosignerWallet.address)
-      .deadline(Math.floor(new Date().getTime() / 1000) + 300)
+      .deadline(fields.deadline ?? Math.floor(new Date().getTime() / 1000) + 300)
       .swapper(swapperWallet.address)
       .nonce(BigNumber.from(100))
       .startingBaseFee(BigNumber.from(fields.startingBaseFee ?? 0))
@@ -183,12 +187,13 @@ describe('HardQuoteBL', () => {
     expect(metrics.emitted(Metric.QUOTE_E2E_LATENCY)).toBe(1);
   });
 
-  type Refusal = typeof GasAdjustmentNotSupportedError | typeof ZeroInputAmountError;
+  type Refusal = typeof GasAdjustmentNotSupportedError | typeof ZeroInputAmountError | typeof OrderDeadlineTooFarError;
 
   // Sends an order the flow must refuse and checks that no cosigner was read, no quoter asked and nothing posted
   const expectRefusedBeforeCosigner = async (
     order: UnsignedV2DutchOrder | UnsignedV3DutchOrder,
-    refusal: Refusal
+    refusal: Refusal,
+    bodyFields: Partial<HardQuoteRequestBody> = {}
   ): Promise<void> => {
     const { ctx, logger: requestLogger, metrics } = fakeContext();
     const orderService = new ScriptedOrderService({ statusCode: 201, data: { hash: '0xhash' } });
@@ -202,7 +207,9 @@ describe('HardQuoteBL', () => {
       chainIdRpcMap: arbitrumRpcMap(),
     }).hardQuote;
 
-    await expect(hardQuote.getHardQuote(ctx, await signedBody(order))).rejects.toBeInstanceOf(refusal);
+    await expect(hardQuote.getHardQuote(ctx, { ...(await signedBody(order)), ...bodyFields })).rejects.toBeInstanceOf(
+      refusal
+    );
     expect(cosignerFactory).not.toHaveBeenCalled();
     expect(quote).not.toHaveBeenCalled();
     expect(orderService.posted).toHaveLength(0);
@@ -277,5 +284,72 @@ describe('HardQuoteBL', () => {
 
     expect(outcome.kind).toEqual('posted');
     expect(orderService.posted).toHaveLength(1);
+  });
+
+  describe('order deadline too far ahead', () => {
+    // The clock is pinned at the real time, so the limit is exact and every deadline is still in the future
+    const NOW_MS = Date.now();
+    const MAX_DEADLINE = Math.floor(NOW_MS / 1000) + HARD_QUOTE_MAX_DEADLINE_SECS;
+    let dateNow: jest.SpyInstance;
+
+    beforeEach(() => {
+      dateNow = jest.spyOn(Date, 'now').mockReturnValue(NOW_MS);
+    });
+    afterEach(() => dateNow.mockRestore());
+
+    const v2OrderWithDeadline = (deadline: number): UnsignedV2DutchOrder =>
+      getOrder({ cosigner: cosignerWallet.address, deadline });
+    const ordersWithDeadline: [string, (deadline: number) => UnsignedV2DutchOrder | UnsignedV3DutchOrder][] = [
+      ['Dutch V2', v2OrderWithDeadline],
+      ['Dutch V3', (deadline) => v3Order({ deadline })],
+    ];
+
+    it.each(ordersWithDeadline)(
+      'refuses a %s order whose deadline is a second past the limit before reading the cosigner, quoting or posting',
+      async (_name, order) => {
+        await expectRefusedBeforeCosigner(order(MAX_DEADLINE + 1), OrderDeadlineTooFarError);
+      }
+    );
+
+    it.each(ordersWithDeadline)('posts a %s order whose deadline is exactly at the limit', async (_name, order) => {
+      const { ctx } = fakeContext();
+      const orderService = new ScriptedOrderService({ statusCode: 201, data: { hash: '0xhash' } });
+      const hardQuote = hardQuoteContainer({
+        quoters: [new MockQuoter(logger, 1, 1)],
+        orderServiceProvider: orderService,
+        cosignerFactory: cosigner.factory(),
+        chainIdRpcMap: arbitrumRpcMap(),
+      }).hardQuote;
+
+      const outcome = await hardQuote.getHardQuote(ctx, await signedBody(order(MAX_DEADLINE)));
+
+      expect(outcome.kind).toEqual('posted');
+      expect(orderService.posted).toHaveLength(1);
+    });
+
+    it.each([{ forceOpenOrder: true }, { allowNoQuote: true }])(
+      'refuses an order sent with %o the same way',
+      async (bodyFields) => {
+        await expectRefusedBeforeCosigner(v2OrderWithDeadline(MAX_DEADLINE + 1), OrderDeadlineTooFarError, bodyFields);
+      }
+    );
+
+    it('refuses a zero input order with a far deadline as a zero input', async () => {
+      await expectRefusedBeforeCosigner(
+        getOrder({ cosigner: cosignerWallet.address, input: zeroInput, deadline: MAX_DEADLINE + 1 }),
+        ZeroInputAmountError
+      );
+    });
+
+    it('answers a deadline further in the past than the limit as expired, not as too far ahead', async () => {
+      const { ctx } = fakeContext();
+      const orderService = new ScriptedOrderService({ statusCode: 201, data: { hash: '0xhash' } });
+      const pastDeadline = Math.floor(NOW_MS / 1000) - HARD_QUOTE_MAX_DEADLINE_SECS - 1;
+
+      await expect(
+        flow(orderService).getHardQuote(ctx, await signedBody(v2OrderWithDeadline(pastDeadline)))
+      ).rejects.toBeInstanceOf(OrderDeadlineExpired);
+      expect(orderService.posted).toHaveLength(0);
+    });
   });
 });

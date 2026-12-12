@@ -48,7 +48,7 @@ export const getOrder = (data: Partial<UnsignedV2DutchOrderInfo>): UnsignedV2Dut
   return new UnsignedV2DutchOrder(
     Object.assign(
       {
-        deadline: now + 1000,
+        deadline: now + 300,
         reactor: ethers.constants.AddressZero,
         swapper: ethers.constants.AddressZero,
         nonce: BigNumber.from(10),
@@ -86,7 +86,7 @@ export const getOrderInfo = (data: Partial<UnsignedV2DutchOrderInfo>): UnsignedV
   const now = Math.floor(new Date().getTime() / 1000);
   return Object.assign(
     {
-      deadline: now + 1000,
+      deadline: now + 300,
       reactor: ethers.constants.AddressZero,
       swapper: ethers.constants.AddressZero,
       nonce: BigNumber.from(10),

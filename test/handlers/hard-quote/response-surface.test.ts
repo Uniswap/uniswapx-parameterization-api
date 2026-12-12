@@ -85,7 +85,7 @@ describe('/hard-quote response surface', () => {
     getOrder({
       cosigner: cosignerWallet.address,
       swapper: swapperWallet.address,
-      deadline: FIXED_NOW_S + 1000,
+      deadline: FIXED_NOW_S + 300,
       ...overrides,
     });
 

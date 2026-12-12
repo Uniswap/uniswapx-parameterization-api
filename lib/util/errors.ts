@@ -1,4 +1,5 @@
 import { APIGatewayProxyResult } from 'aws-lambda';
+import { HARD_QUOTE_MAX_DEADLINE_SECS } from '../constants';
 
 export enum ErrorCode {
   ValidationError = 'VALIDATION_ERROR',
@@ -132,6 +133,31 @@ export class ZeroInputAmountError extends CustomError {
     super(ZeroInputAmountError.MESSAGE);
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, ZeroInputAmountError.prototype);
+  }
+
+  toJSON(id?: string): APIGatewayProxyResult {
+    return {
+      statusCode: 400,
+      body: JSON.stringify({
+        errorCode: ErrorCode.ValidationError,
+        detail: this.message,
+        id,
+      }),
+    };
+  }
+}
+
+/**
+ * The order's deadline is more than HARD_QUOTE_MAX_DEADLINE_SECS ahead of now. A client error,
+ * answered with a 400. Same message as the backend uniswapx service.
+ */
+export class OrderDeadlineTooFarError extends CustomError {
+  public static readonly MESSAGE = `Order deadline is too far in the future. A hard quote accepts a deadline at most ${HARD_QUOTE_MAX_DEADLINE_SECS} seconds from now.`;
+
+  constructor() {
+    super(OrderDeadlineTooFarError.MESSAGE);
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, OrderDeadlineTooFarError.prototype);
   }
 
   toJSON(id?: string): APIGatewayProxyResult {
